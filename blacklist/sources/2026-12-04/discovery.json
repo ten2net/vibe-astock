@@ -1,0 +1,20 @@
+{
+  "date": "2026-12-04",
+  "generated_at": "2026-12-04T02:00:01",
+  "accounts": {
+    "大红好运哥": {
+      "name": "大红好运哥",
+      "status": "api_error",
+      "articles": [],
+      "ret": 200003,
+      "msg": "invalid session"
+    },
+    "格兰投研": {
+      "name": "格兰投研",
+      "status": "api_error",
+      "articles": [],
+      "ret": 200003,
+      "msg": "invalid session"
+    }
+  }
+}
