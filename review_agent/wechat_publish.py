@@ -20,6 +20,7 @@ from typing import Callable, Mapping
 
 from .blog_publish import PublishError, check_public_text, load_review, post_title
 from .wechat_render import article_html, seo_title, cn_date
+from .wechat_render_lite import article_html_lite
 from .follow_poster import HEADER_ASSET
 from duanxian.paths import data_path  # noqa: E402
 
@@ -139,9 +140,24 @@ def _multipart_body(field: str, filename: str, data: bytes) -> tuple[bytes, str]
 
 
 def card_cover(date: str) -> Path | None:
-    """该日复盘的情绪卡片图（横版）；不存在则 None（调用方退回默认封面）。"""
+    """该日复盘的情绪卡片图（横版）；不存在则即时生成，再不行退回默认封面。
+
+    容器定时任务里博客发布在容器内生成卡片，不共享到宿主机目录；这里在发
+    草稿前补一次生成，确保公众号头图始终是当日动态卡片，而不是静态默认图。
+    """
     card = Path(__file__).resolve().parents[1] / "blog" / "static" / "cards" / f"{date}.png"
-    return card if card.is_file() else None
+    if card.is_file():
+        return card
+    try:
+        from . import emotion_card
+        from duanxian.paths import data_path
+        written = emotion_card.generate(data_path("reviews"), card.parent,
+                                        dates=[date], log=lambda _m: None)
+        if card.is_file():
+            return card
+    except Exception:  # noqa: BLE001  生成是增强项，失败退回默认封面
+        pass
+    return None
 
 
 def _fit_cover(image: Path) -> Path:
@@ -328,13 +344,17 @@ def _digest_focus(payload: dict, date: str) -> str:
     breadth = (payload.get("market_facts") or {}).get("breadth") or {}
     phase = str(focus.get("emotion_phase") or "").strip()
     up, down = breadth.get("up"), breadth.get("down")
-    rate = ((em.get("promotion") or {}).get("overall") or {}).get("rate")
+    promotion = em.get("promotion") or {}
+    rate = (promotion.get("overall") or {}).get("rate")
+    limit_up = promotion.get("limit_up_count")
 
     bits = [f"{cn_date(date)}A股复盘"]
     if phase:
         bits.append(f"情绪{phase}")
     if isinstance(up, int) and isinstance(down, int) and up + down > 0:
-        bits.append(f"涨停家数{int(up)}")
+        bits.append(f"上涨{int(up)}家")
+    if isinstance(limit_up, (int, float)):
+        bits.append(f"涨停{int(limit_up)}家")
     if isinstance(rate, (int, float)):
         bits.append(f"晋级率{round(rate * 100)}%")
     one = str(focus.get("market_oneliner") or "").strip()
@@ -349,8 +369,13 @@ def blog_post_url(date: str) -> str:
 
 def publish_review(reviews_dir: Path | str, date: str, *, draft_only: bool = True,
                    cover: Path | None = None,
+                   render: Callable[[dict, str, str], str] | None = None,
                    log: Callable[[str], None] = lambda _m: None) -> dict:
-    """一篇复盘 → 公众号草稿（可选直接发布）。微信侧失败抛 WechatError。"""
+    """一篇复盘 → 公众号草稿（可选直接发布）。微信侧失败抛 WechatError。
+
+    默认用精简版 article_html_lite（2026-12-04 起替代旧版）；传 render 可覆盖。
+    旧版 article_html 仍保留在 wechat_render.py 备查，不再作为默认。
+    """
     payload = load_review(reviews_dir, date)   # 缺文件/没正文如实报错
     check_public_text(payload)                 # 与博客同一道不荐股闸门
     # 公众号上传正文图片需要本地真实文件；复盘写图在另一容器/进程，这里据同一份
@@ -364,7 +389,7 @@ def publish_review(reviews_dir: Path | str, date: str, *, draft_only: bool = Tru
     focus = payload.get("focus") or {}
     one = str(focus.get("market_oneliner") or "")
     title = seo_title(payload, date)          # SEO：中文日期 + A股复盘核心词 + 问句钩子
-    content = article_html(payload, date, blog_post_url(date))
+    content = (render or article_html_lite)(payload, date, blog_post_url(date))
     log(f"{date}：正文 {len(content)} 字符")
 
     # 标签校准闸门：确保复盘内容在帮账号打准「A股投研」标签。

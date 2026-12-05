@@ -47,7 +47,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.dry_run:
             payload = bp.load_review(reviews, date)
             bp.check_public_text(payload)
-            html = wp.article_html(payload, date, wp.blog_post_url(date))
+            from review_agent import wechat_render_lite as wrl
+            html = wrl.article_html_lite(payload, date, wp.blog_post_url(date))
             print(f"# {wp.seo_title(payload, date)}\n")
             print(html)
             log(f"dry-run：{date} 正文 {len(html)} 字符，未调微信接口")

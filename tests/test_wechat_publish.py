@@ -347,7 +347,7 @@ class TestDigestFocus:
         d = wp._digest_focus(payload(), DATE)
         assert "A股复盘" in d
         assert "情绪退潮" in d
-        assert "涨停家数1757" in d
+        assert "上涨1757家" in d
         assert "晋级率19%" in d
 
     def test_digest_without_optional_fields(self):
