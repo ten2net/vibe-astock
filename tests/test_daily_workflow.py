@@ -118,3 +118,19 @@ def test_cleanup_accepts_child_exiting_during_reap(monkeypatch):
     def denied(*args): raise PermissionError()
     monkeypatch.setattr(os, "killpg", denied)
     stop_process(Child())
+
+
+def test_saved_review_reflection_is_refreshed_after_capture(monkeypatch):
+    from review_agent import daily
+    from duanxian import reflection
+
+    current = {"target_date": "2026-09-23", "reflection": {"prediction_date": "2026-09-21"}}
+    fresh = {"prediction_date": "2026-09-22", "eval_date": "2026-09-23"}
+    saved = []
+    monkeypatch.setattr(reflection, "latest_reflection", lambda *, end: fresh)
+    monkeypatch.setattr(review_store, "save", lambda payload, date: saved.append((payload.copy(), date)))
+
+    daily.refresh_saved_reflection(current, "2026-09-23")
+
+    assert current["reflection"] == fresh
+    assert saved == [(current, "2026-09-23")]

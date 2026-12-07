@@ -691,3 +691,48 @@ article>.container{max-width:1240px;margin:0 auto}
   .va-follow-h{font-size:15px}
   .va-follow-p{font-size:12px}
 }
+
+
+/* 分层复盘：附录不抢正文节奏，窄屏保留数字列与横向滚动 */
+.post-detail .va-sec{margin:18px 0}
+.post-detail .va-sec-h h2{font-size:17px}
+.post-detail>summary{font-weight:600;line-height:1.7}
+@media (max-width:640px){
+  .va-grid,.va-grid-wide{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .va-stat{padding:9px 10px;min-width:0}
+  .va-stat-v{font-size:22px;word-break:break-word}
+  .va-stat-s{font-size:11.5px}
+  .va-table th,.va-table td{padding:8px 7px;font-size:12.5px}
+  .va-table th:first-child,.va-table td:first-child{min-width:96px}
+  .va-table td.va-num,.va-table td.va-cell{white-space:nowrap}
+  .post-content .va-table-wrap{max-width:100%;overscroll-behavior-x:contain}
+}
+
+
+/* 附录折叠入口：图标与动作提示明确，触屏也有足够点击面积 */
+details.post-detail>summary{
+  display:flex;align-items:center;gap:9px;min-height:46px;margin:12px 0;padding:10px 12px;
+  border:1px solid #b9dce5;border-radius:8px;background:#f0f9fb;color:#075d70!important;
+  font-size:14px;font-weight:700;line-height:1.6;cursor:pointer;list-style:none;
+  transition:background-color .16s,border-color .16s;
+}
+details.post-detail>summary::-webkit-details-marker{display:none}
+details.post-detail>summary::before{
+  content:"+";display:inline-flex;align-items:center;justify-content:center;flex:0 0 26px;
+  width:26px;height:26px;border-radius:50%;background:#0085a1;color:#fff;
+  font-family:Arial,sans-serif;font-size:22px;font-weight:400;line-height:1;
+}
+details.post-detail>summary::after{
+  content:"点击展开";margin-left:auto;color:#0b7285;font-size:12px;font-weight:600;white-space:nowrap;
+}
+details.post-detail[open]>summary{background:#e3f3f7;border-color:#0085a1}
+details.post-detail[open]>summary::before{content:"−";font-size:24px}
+details.post-detail[open]>summary::after{content:"点击收起"}
+details.post-detail>summary:hover{background:#e3f3f7;border-color:#0085a1}
+details.post-detail>summary:focus-visible{outline:3px solid rgba(0,133,161,.28);outline-offset:2px}
+[data-theme="dark"] details.post-detail>summary{background:#142a32;border-color:#285d6b;color:#8ed8e8!important}
+[data-theme="dark"] details.post-detail[open]>summary{background:#193640;border-color:#5ec8e5}
+@media (max-width:640px){
+  details.post-detail>summary{gap:8px;padding:10px;font-size:13px}
+  details.post-detail>summary::after{font-size:11px}
+}

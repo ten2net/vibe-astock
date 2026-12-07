@@ -25,6 +25,14 @@ _SINGLE_BUDGET = 1200      # 单次 AI 调用预算（秒）
 _TOTAL_BUDGET = 7500      # 整场复盘总时限（秒）
 
 
+def refresh_saved_reflection(payload: dict, date: str) -> None:
+    """回评完成后刷新静态复盘，避免博客读取到更早一期记录。"""
+    from duanxian import reflection, review_store
+
+    payload["reflection"] = reflection.latest_reflection(end=date)
+    review_store.save(payload, date)
+
+
 def atomic_write(path, payload):
     target = Path(path)
     tmp = target.with_name(target.name + "." + uuid.uuid4().hex + ".tmp")
@@ -306,6 +314,10 @@ class Daily:
             self._update(stage="复盘已保存，正在归档与核验上期条件")
             from .post_review import capture_bounded
             post = capture_bounded(date, check=check)
+            try:
+                refresh_saved_reflection(payload, date)
+            except Exception as exc:  # noqa: BLE001  原报告已保存，刷新失败明示可重试
+                post["reflection_refresh"] = {"ok": False, "reason": f"{type(exc).__name__}：静态回评刷新失败"}
             atomic_write(str(directory / "post_review.json"), post)
             incomplete = [name for name, result in post.items() if not result.get("ok")]
             self._finish(running=False, status="complete", stage="复盘已保存", error=None,

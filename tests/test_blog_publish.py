@@ -56,7 +56,7 @@ class TestPost:
         assert md.startswith("---\n")
         assert 'title: "9月23日A股复盘：普跌退潮，别抢反弹"' in md
         assert "date: 2026-09-23T20:23:00+08:00" in md
-        assert 'tags: ["每日复盘"]' in md and "draft: false" in md
+        assert 'tags: ["每日复盘", "A股复盘", "情绪周期", "涨停复盘"]' in md and "draft: false" in md
         assert 'class="va-stat"' in md and "汇总研判" in md and "情绪面" in md
         assert "1757 / 3366" in md and "上涨占比 34.3%" in md
 
@@ -174,10 +174,11 @@ class TestBuild:
         pages = bp.build(site)
         assert pages > 0
         post = next((site / "public" / "post").glob("*/index.html")).read_text(encoding="utf-8")
-        assert "2026-09-23 每日复盘" in post and "<details" in post and "va-stat" in post
+        title = bp.post_title(payload(), DATE)
+        assert title in post and "<details" in post and "va-stat" in post
         home = (site / "public" / "index.html").read_text(encoding="utf-8")
         # 首页文章列表由主题渲染，类名随主题变化；断言「文章出现在首页」即可
-        assert "2026-09-23 每日复盘" in home
+        assert title in home
 
 
 
@@ -421,7 +422,8 @@ class TestIndexHistory:
     def test_post_includes_hist_section(self):
         p = payload()
         md = bp.post_markdown(p, DATE, ext={"hist": self.HIST})
-        assert "主要指数 · 中长期位置" in md
+        assert "主要指数与隔夜外围" in md
+        assert "上证指数" in md and "20 日均线" in md
 
 
 
@@ -577,3 +579,136 @@ class TestFeeds:
             if "<pubDate>" in line or "<lastBuildDate>" in line:
                 assert "&#43;" not in line, f"日期 + 号被转义：{line.strip()}"
         assert re.search(r"<updated>\d{4}-\d{2}-\d{2}T[\d:]+\+08:00</updated>", atom)
+
+
+class TestReadingLoop:
+    def reflection(self):
+        return {
+            "prediction_date": "2026-09-22", "eval_date": DATE,
+            "phase_eval": {"phase": "修复", "expected_direction": "up",
+                           "actual_direction": "down", "hit": False},
+            "verification": [
+                {"metric": "limit_up_count", "label": "涨停家数", "unit": "家",
+                 "expect": "上升", "actual": "持平", "verified": False,
+                 "prev_value": 85, "cur_value": 88, "baseline_samples": 59},
+                {"metric": "promotion_1to2", "label": "1进2晋级率", "unit": "",
+                 "expect": "上升", "actual": "下降", "verified": False,
+                 "prev_value": 0.136, "cur_value": 0.104, "baseline_samples": 59},
+            ],
+        }
+
+    def test_reflection_renders_previous_values_results_and_link(self):
+        html_text = bp._reflection_md({"target_date": DATE, "reflection": self.reflection()})
+
+        assert "85 家" in html_text and "88 家" in html_text
+        assert "13.6%" in html_text and "10.4%" in html_text
+        assert "未验证" in html_text and "反证" in html_text
+        assert "59" in html_text
+        assert "/post/2026-09-22-每日复盘/#verification" in html_text
+        assert "上期情绪修复" in html_text
+        assert "9月22日判断 → 9月23日结果" in html_text
+
+    def test_reflection_missing_is_not_zero_or_failure(self):
+        p = {"target_date": DATE, "reflection": {"prediction_date": "2026-09-22", "eval_date": DATE,
+            "verification": [
+            {"metric": "limit_up_count", "label": "涨停家数", "expect": "上升",
+             "actual": "未知", "verified": False, "prev_value": None, "cur_value": None}
+        ]}}
+
+        html_text = bp._reflection_md(p)
+
+        assert "本期未评价" in html_text
+        assert "0 家" not in html_text and "反证" not in html_text
+
+    def test_reflection_is_before_market_details_and_verification_has_anchor(self):
+        md = bp.post_markdown(payload(reflection=self.reflection()), DATE)
+
+        assert md.index("上期判断 · 本期回评") < md.index("市场广度")
+        assert 'id="verification"' in md
+
+    def test_day_diff_summary_keeps_three_cards_and_full_appendix(self):
+        changes = [
+            {"key": str(i), "label": f"指标{i}", "cur_text": str(i),
+             "prev_text": "0", "hotter": True}
+            for i in range(5)
+        ]
+        p = payload(market_facts={"day_diff": {"changes": changes}})
+
+        assert bp._block_diff(p).count('class="va-stat"') == 3
+        assert bp._block_diff(p, limit=None).count('class="va-stat"') == 5
+
+
+class TestLayeredArticle:
+    def test_ai_analysts_are_folded_as_complete_appendix(self):
+        md = bp.post_markdown(payload(), DATE)
+
+        assert '<summary>AI 分项观察（完整）</summary>' in md
+        folded = md.split('<summary>AI 分项观察（完整）</summary>', 1)[1]
+        assert "接力转弱。" in folded and "反证见上。" in folded
+
+    def test_index_and_margin_are_not_duplicate_top_level_sections(self):
+        p = payload()
+        p["market_facts"]["margin_chart"] = {"image": "/cards/margin-x.png", "guidance": "余额回落。"}
+        ext = {
+            "hist": {"rows": []},
+            "index": {"rows": []},
+            "dist": {"margin": {"balance": 16000, "date": DATE, "days": [DATE], "values": [16000]}},
+        }
+
+        md = bp.post_markdown(p, DATE, ext=ext)
+
+        assert md.count('<h2>主要指数与隔夜外围</h2>') == 1
+        assert "主要指数 · 中长期位置</h2>" not in md
+        assert md.count('<h2>两融杠杆观察</h2>') == 1
+        assert "<h2>两融余额</h2>" not in md
+        assert "余额回落。" in md and "16,000 亿" in md
+
+
+def test_post_tags_are_stable_with_one_evidence_based_dynamic_tag():
+    p = payload(market_facts={
+        "breadth": {"up": 1757, "down": 3366},
+        "theme_tree": {"themes": [{"tag": "量子科技"}]},
+        "theme_structure": {"themes": [{"sector": "计算机"}]},
+    })
+    p["emotion_metrics"]["ladder_gap"]["highest"] = 5
+
+    assert bp._post_tags(p) == ["每日复盘", "A股复盘", "情绪周期", "连板梯队"]
+    md = bp.post_markdown(p, DATE)
+    assert 'tags: ["每日复盘", "A股复盘", "情绪周期", "连板梯队"]' in md
+
+
+class TestThemeRotation:
+    def test_rotation_uses_real_history_and_missing_is_not_zero(self):
+        p = payload(market_facts={"theme_tree": {"available": True, "themes": [
+            {"tag": "量子科技", "limit_up": 6}, {"tag": "机器人", "limit_up": 2}
+        ]}})
+        previous = payload(market_facts={"theme_tree": {"available": True, "themes": [
+            {"tag": "量子科技", "limit_up": 2}
+        ]}})
+        older = payload(market_facts={})
+        reviews = {"2026-09-22": previous, "2026-09-21": older}
+
+        html_text = bp._theme_rotation_md(p, DATE, reviews)
+
+        assert "量子科技" in html_text and "连续 2 日有涨停" in html_text
+        assert '<td class="va-num">2</td>' in html_text and '<td class="va-num">6</td>' in html_text
+        assert "—" in html_text
+        assert "机器人" in html_text
+
+    def test_rotation_requires_cross_day_history(self):
+        assert bp._theme_rotation_md(payload(), DATE, {}) == ""
+
+
+def test_stale_reflection_is_pending_instead_of_masquerading_as_yesterday():
+    p = payload(reflection={
+        "prediction_date": "2026-09-21", "eval_date": "2026-09-22",
+        "verification": [{"metric": "limit_up_count", "label": "涨停家数",
+                          "prev_value": 85, "cur_value": 88, "actual": "持平"}],
+    })
+    previous = payload()
+
+    html_text = bp._reflection_md(p, DATE, {"2026-09-22": previous})
+
+    assert "9月22日判断" in html_text and "本期回评尚未完成" in html_text
+    assert "85 家" not in html_text and "88 家" not in html_text
+    assert "/post/2026-09-22-每日复盘/#verification" in html_text

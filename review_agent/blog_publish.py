@@ -426,6 +426,38 @@ def _block_ladder(payload: dict) -> str:
     return '<div class="va-ladder">' + "".join(cols) + "</div>" + hint + tail
 
 
+def _theme_rotation_md(payload: dict, date: str, prev_reviews: dict) -> str:
+    """用已落盘复盘生成近五日题材路径；历史缺数显示—，不当0。"""
+    dates = sorted(d for d in prev_reviews if DATE_RE.fullmatch(d) and d < date)[-4:] + [date]
+    if len(dates) < 2:
+        return ""
+    by_date = {d: prev_reviews.get(d, {}) for d in dates[:-1]}
+    by_date[date] = payload
+    current = (((payload.get("market_facts") or {}).get("theme_tree") or {}).get("themes") or [])
+    tags = [str(t.get("tag") or "") for t in current[:5] if t.get("tag")]
+    if not tags:
+        return ""
+    rows = []
+    for tag in tags:
+        cells = []
+        streak = 0
+        for d in dates:
+            tree = ((by_date[d].get("market_facts") or {}).get("theme_tree") or {})
+            themes = tree.get("themes") if tree.get("available") else None
+            if themes is None:
+                cells.append('<td class="va-num">—</td>')
+                streak = 0
+                continue
+            match = next((t for t in themes if str(t.get("tag") or "") == tag), None)
+            count = match.get("limit_up") if match else 0
+            cells.append(f'<td class="va-num">{_float(count)}</td>')
+            streak = streak + 1 if isinstance(count, (int, float)) and count > 0 else 0
+        label = f'{html.escape(tag)}<br><span class="va-mini">连续 {streak} 日有涨停</span>'
+        rows.append([f'<td class="va-tier">{label}</td>', *cells])
+    return _table(["题材 · 当前连续", *dates], rows,
+                  "只比较同标签涨停家数；—表示该日题材数据未取到，0表示取到数据但当日未上榜。")
+
+
 def _block_themes(payload: dict) -> str:
     """题材结构（行业视角）+ 题材事件树（同花顺题材视角）。"""
     mf = payload.get("market_facts") or {}
@@ -531,15 +563,95 @@ def _block_trend(payload: dict) -> str:
             + '<p class="va-mini">' + note + "</p>")
 
 
-def _block_diff(payload: dict) -> str:
-    """较前一交易日的几个关键读数变化，带涨跌色、箭头和历史分位。"""
+def _reflection_value(item: dict, field: str) -> str:
+    value = item.get(field)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return "—"
+    unit = str(item.get("unit") or "")
+    metric = str(item.get("metric") or "")
+    if "rate" in metric or metric.startswith("promotion_"):
+        return _pct(value)
+    return f"{_sign(value, 2, unit) if unit == '%' else _float(value) + ((' ' + unit) if unit else '')}"
+
+
+def _reflection_md(payload: dict, date: str | None = None,
+                   prev_reviews: dict | None = None) -> str:
+    """只展示上一复盘日→当日的回评；旧记录不能冒充本期结果。"""
+    current_date = date or str(payload.get("target_date") or "")
+    previous_dates = sorted(d for d in (prev_reviews or {}) if DATE_RE.fullmatch(d) and d < current_date)
+    previous_date = previous_dates[-1] if previous_dates else ""
+    reflection = payload.get("reflection") or {}
+    items = reflection.get("verification") or []
+    prediction_date = str(reflection.get("prediction_date") or "") if isinstance(reflection, dict) else ""
+    shown_prediction = previous_date or prediction_date
+    header = ""
+    if DATE_RE.fullmatch(shown_prediction) and DATE_RE.fullmatch(current_date):
+        prediction_cn = f"{int(shown_prediction[5:7])}月{int(shown_prediction[8:10])}日"
+        current_cn = f"{int(current_date[5:7])}月{int(current_date[8:10])}日"
+        header = f'<p class="va-mini"><strong>{prediction_cn}判断 → {current_cn}结果</strong></p>'
+    valid = (isinstance(reflection, dict) and items
+             and str(reflection.get("eval_date") or "") == current_date
+             and (not previous_date or prediction_date == previous_date))
+    if not valid:
+        if not header:
+            return ""
+        link = f"/post/{shown_prediction}-每日复盘/#verification"
+        return (header + '<p class="va-gap">本期回评尚未完成；完成前不展示更早一期记录代替。</p>'
+                f'<p class="va-mini"><a href="{link}">查看上期写下的验证条件 →</a></p>')
+    rows = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        prev = _reflection_value(item, "prev_value")
+        cur = _reflection_value(item, "cur_value")
+        if prev == "—" or cur == "—":
+            verdict = "本期未评价"
+        elif item.get("verified") is True:
+            verdict = "已验证"
+        elif str(item.get("actual") or "") == "持平":
+            verdict = "未验证"
+        else:
+            verdict = "反证"
+        expect = str(item.get("expect") or "—")
+        actual = str(item.get("actual") or "—")
+        rows.append([
+            f'<td class="va-tier">{html.escape(str(item.get("label") or item.get("metric") or "—"))}</td>',
+            html.escape(f"{prev} · 预期{expect}"),
+            html.escape(f"{cur} · 实际{actual}"),
+            html.escape(verdict),
+        ])
+    if not rows:
+        return ""
+    parts = [header]
+    phase = reflection.get("phase_eval") or {}
+    if phase:
+        actual = {"up": "转强", "down": "转弱", "flat": "持平"}.get(
+            str(phase.get("actual_direction") or ""), "未评价")
+        parts.append(f'<p class="va-mini">上期情绪{html.escape(str(phase.get("phase") or "—"))}；'
+                     f'本期实际方向：{html.escape(actual)}。回评只核对已写下的条件，不代表收益战绩。</p>')
+    parts.append(_table(["上期观察项", "上期基准", "本期结果", "判定"], rows,
+                        "判定依据为前值、现值与预期方向；数据未覆盖时显示本期未评价。"))
+    samples = [i.get("baseline_samples") for i in items if isinstance(i, dict)
+               and isinstance(i.get("baseline_samples"), int)]
+    if samples:
+        parts.append(f'<p class="va-mini">历史基准样本：{max(samples)} 个；不同指标的预期与容差分别计算。</p>')
+    prediction_date = str(reflection.get("prediction_date") or "")
+    if DATE_RE.fullmatch(prediction_date):
+        url = f"/post/{prediction_date}-每日复盘/#verification"
+        parts.append(f'<p class="va-mini"><a href="{url}">查看上期写下的验证条件 →</a></p>')
+    return "".join(parts)
+
+
+def _block_diff(payload: dict, limit: int | None = 3) -> str:
+    """首屏默认三项日差；附录可传 limit=None 保留完整读数。"""
     mf = payload.get("market_facts") or {}
     changes = (mf.get("day_diff") or {}).get("changes") or []
     stats = {i.get("key"): i for i in ((mf.get("stats_context") or {}).get("items") or [])}
     if not changes:
         return '<p class="va-gap">该日与前一日对比数据未取到。</p>'
     cards = []
-    for c in changes[:6]:
+    selected = changes if limit is None else changes[:limit]
+    for c in selected:
         warm = "up" if c.get("hotter") else "down"
         arrow = "▲" if c.get("hotter") else "▼"
         st = stats.get(c.get("key")) or {}
@@ -1154,6 +1266,19 @@ def post_title(payload: dict, date: str) -> str:
     return stance_title(payload, date)
 
 
+def _post_tags(payload: dict) -> list[str]:
+    mf = payload.get("market_facts") or {}
+    ladder = (payload.get("emotion_metrics") or {}).get("ladder_gap") or mf.get("ladder_gap") or {}
+    highest = ladder.get("highest")
+    if isinstance(highest, (int, float)) and highest >= 5:
+        dynamic = "连板梯队"
+    elif (mf.get("theme_tree") or {}).get("themes"):
+        dynamic = "题材轮动"
+    else:
+        dynamic = "涨停复盘"
+    return ["每日复盘", "A股复盘", "情绪周期", dynamic]
+
+
 def _conclusion_table_md(payload: dict, date: str) -> str:
     """Seaway 式「先说结论」表（博客版）：问题/答案/依据，数据来自复盘产物。"""
     focus = payload.get("focus") or {}
@@ -1302,6 +1427,12 @@ def _section(title: str, body_md: str, hint: str = "") -> str:
         for part in body_md if part.strip())
     return (f'<section class="va-sec"><div class="va-sec-h"><h2>{html.escape(title)}</h2>{sub}</div>'
             f'<div class="va-panel post-content">{body}</div></section>')
+
+
+def _detail_section(title: str, body_md: list[str], hint: str = "") -> str:
+    return (f'<details class="post-detail"><summary>{html.escape(title)}（完整）</summary>'
+            f'<div class="post-content">{_section(title, body_md, hint)}</div></details>')
+
 
 def _external(date: str, log: Callable[[str], None] = lambda _m: None) -> dict:
     """发布时现取的外部数据：指数快照、外围、涨跌分布与两融、申万二级行业资金。"""
@@ -1492,7 +1623,7 @@ def post_markdown(payload: dict, date: str, ext: dict | None = None,
         "title: " + _yaml_str(post_title(payload, date)),
         f"date: {stamp}",
         "description: " + _yaml_str(one[:200]),
-        'tags: ["每日复盘"]',
+        "tags: " + json.dumps(_post_tags(payload), ensure_ascii=False),
         "summary: " + _yaml_str(one),
         "phase: " + _yaml_str(str(focus.get("emotion_phase") or "")),
         "draft: false",
@@ -1512,8 +1643,13 @@ def post_markdown(payload: dict, date: str, ext: dict | None = None,
         md.append(_section("先说结论：今天怎么看、该盯什么", [conclusion]))
     # Seaway 式「观察清单」：验证条件做成可逐日对照的条件/变化/说明表
     checklist = _stance_checklist_md(payload)
+    md.append('<span id="verification"></span>')
     if checklist:
         md.append(_section("观察清单：几个条件，逐日对照", [checklist]))
+    reflection = _reflection_md(payload, date, prev_reviews)
+    if reflection:
+        md.append(_section("上期判断 · 本期回评", [reflection],
+                           "上期写下的条件逐条对照本期结果；未覆盖不评价"))
     md.append("".join(f'<p class="va-foot-note">'
                       f'{RISK_TAG_HTML if _is_risk_sentence(s) else ""}{html.escape(s)}</p>'
                       for s in _split_sentences(DISCLAIMER)))
@@ -1529,7 +1665,10 @@ def post_markdown(payload: dict, date: str, ext: dict | None = None,
     md.append(_section("市场广度", [_block_breadth(payload)],
                        "涨跌家数、大涨大跌、成交额与两个板位的涨停跌停"))
     md.append(_section("较前一交易日", [_block_diff(payload)],
-                           "五个关键读数对比昨日，箭头是情绪变热还是变冷；分位是同口径近 60 日排名"))
+                           "首屏只列三项；完整日差在下方附录保留"))
+    changes = ((mf.get("day_diff") or {}).get("changes") or [])
+    if len(changes) > 3:
+        md.append(_detail_section("完整日差读数", [_block_diff(payload, limit=None)]))
     md.append(_section("昨日强势股反馈", [_block_feedback(mf)],
                        "昨日涨停样本按昨日板位 × 今日结果的人数分布，晋级率单独一列"))
     if _block_money(payload):
@@ -1539,49 +1678,57 @@ def post_markdown(payload: dict, date: str, ext: dict | None = None,
                        "按板位分开读，不同板位不能相加"))
     md.append(_section("梯队结构", [_block_ladder(payload)],
                        "各板位家数是跨题材拼接，不断言同一题材内部有梯队"))
-    md.append(_section("连板股", [_block_lianban(payload)],
-                       "板位、首封时间、所属题材、开板次数；非推荐"))
+    md.append(_detail_section("连板股", [_block_lianban(payload)],
+                              "板位、首封时间、所属题材、开板次数；非推荐"))
     md.append(_section("炸板与封板结构", [_block_seal(payload)],
                        "封板率、炸板率、开板次数与尾盘回封"))
+    rotation = _theme_rotation_md(payload, date, prev_reviews or {})
+    if rotation:
+        md.append(_section("近5日题材轮动路径", [rotation],
+                           "连续出现、退潮与回流按同标签逐日对照；缺数不当0"))
     md.append(_section("题材结构与题材事件树", [_block_themes(payload)],
                        "行业口径与同花顺题材口径并列；事件树看昨日题材今天是否还在"))
-    md.append(_section("最近几天怎么走的", [_block_trend(payload)],
-                       "六个指标逐日取值，最后一天是复盘日"))
+    md.append(_detail_section("最近几天怎么走的", [_block_trend(payload)],
+                              "六个指标逐日取值，最后一天是复盘日"))
     if _block_events(payload):
         md.append(_section("当日事件串", [_block_events(payload)],
                            "最高标、反复开板、断板、高标跌停等已发生的事实"))
     md.append(_section("汇总研判", [_text_to_md(strip_citations(focus_body)) or "该日没有汇总研判正文。"],
                        "程序核对过的数字 + 模型写的解释，缺口如实标注"))
-    for a in analysts:
-        md.append(_section(str(a.get("title") or ""), [_analyst_md(a)]))
+    analyst_parts = [_section(str(a.get("title") or ""), [_analyst_md(a)]) for a in analysts]
     macro = strip_citations(str(payload.get("macro_sector") or ""))
     if macro.strip():
-        md.append(_section("板块与宏观", [_text_to_md(macro)]))
+        analyst_parts.append(_section("板块与宏观", [_text_to_md(macro)]))
+    if analyst_parts:
+        md.append('<details class="post-detail"><summary>AI 分项观察（完整）</summary>'
+                  '<div class="post-content">' + "".join(analyst_parts) + '</div></details>')
+    index_parts = []
     if ext.get("hist"):
-        md.append(_section("主要指数 · 中长期位置", [_block_index_hist(ext["hist"])],
-                           "5/20/60/250 日涨跌、年初至今、离一年高点与均线位置"))
+        index_parts.append(_block_index_hist(ext["hist"]))
     if ext.get("index") or ext.get("overseas"):
-        md.append(_section("主要指数与隔夜外围", [_block_index(ext.get("index") or {}, ext.get("overseas") or {})],
-                           "当日快照 + 外围各自交易日；历史区间这一路没取"))
-    if ext.get("dist"):
-        md.append(_section("两融余额", [_block_margin(ext["dist"])],
-                           "Tushare 日度汇总：当日读数 + 近 20 个交易日走势"))
-    # 两融叠加图：近20交易日融资净买入（柱）+ 融资余额（线）+ 观察指引
+        index_parts.append(_block_index(ext.get("index") or {}, ext.get("overseas") or {}))
+    if index_parts:
+        md.append(_section("主要指数与隔夜外围", index_parts,
+                           "复盘日历史区间与外围各自交易日分开标注，不混用日期"))
     margin = ((payload.get("market_facts") or {}).get("margin_chart") or {})
+    margin_parts = []
+    if ext.get("dist"):
+        margin_parts.append(_block_margin(ext["dist"]))
     if margin.get("image") and margin.get("guidance"):
-        # 用原始 <img> HTML：_section 对以标签开头的块原样保留；
-        # markdown 的 ![](...) 会被 _md_blocks 包成 <p>字面量</p>，图片渲染不出来。
         img_html = ('<img src="' + html.escape(margin["image"]) + '" '
                     'alt="近20交易日两融余额与融资净买入叠加图" '
                     'style="width:100%;max-width:941px;height:auto;display:block;'
                     'margin:4px auto 10px;border:1px solid var(--va-border,#e4e6ea);'
                     'border-radius:8px" loading="lazy">')
-        md.append(_section("两融杠杆观察", [
+        margin_parts.extend([
             img_html,
             "上图：红柱=融资净买入（加杠杆），绿柱=融资净偿还（去杠杆）；"
             "蓝线=融资余额（右轴）。两者叠加观察杠杆资金的方向与持续性。",
             _text_to_md(margin["guidance"]),
-        ], "近20交易日融资净买入柱与融资余额线叠加；仅作方向描述与验证条件"))
+        ])
+    if margin_parts:
+        md.append(_section("两融杠杆观察", margin_parts,
+                           "余额、净买入与20日明细集中展示；仅作方向描述与验证条件"))
     md.append(_section("资金去了哪",
                        [_block_capital(ext.get("capital") or {"available": False, "reason": "未取数"})],
                        "申万二级行业主力净流入前 10 / 净流出前 5，按成分股资金流汇总"))
