@@ -712,3 +712,33 @@ def test_stale_reflection_is_pending_instead_of_masquerading_as_yesterday():
     assert "9月22日判断" in html_text and "本期回评尚未完成" in html_text
     assert "85 家" not in html_text and "88 家" not in html_text
     assert "/post/2026-09-22-每日复盘/#verification" in html_text
+
+
+def test_git_network_ops_have_bounded_timeout(monkeypatch):
+    """git clone/fetch/push 必须有超时，防止 SSH 通道停滞时挂死整条发布链。"""
+    calls = []
+
+    class FakeProc:
+        returncode = 0
+        stdout = "ok"
+        stderr = ""
+
+    def fake_run(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+        return FakeProc()
+
+    monkeypatch.setattr(bp.subprocess, "run", fake_run)
+    monkeypatch.delenv("https_proxy", raising=False)
+    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+    monkeypatch.delenv("http_proxy", raising=False)
+    monkeypatch.delenv("HTTP_PROXY", raising=False)
+    monkeypatch.delenv("all_proxy", raising=False)
+
+    for cmd in (["git", "clone", "--depth", "1", "x", "y"],
+                ["git", "fetch", "--depth", "1", "origin", "master"],
+                ["git", "push", "origin", "HEAD:master"]):
+        bp._run(cmd)
+
+    assert len(calls) == 3
+    for _cmd, kwargs in calls:
+        assert kwargs.get("timeout") is not None, "git 网络操作必须设置超时"

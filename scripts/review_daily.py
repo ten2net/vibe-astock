@@ -109,16 +109,18 @@ def _run_once(base: str, date: str, provider: str, model: str, force: bool,
     return _wait(base, wait, poll, log)
 
 
-def _bark_notify(log, date: str) -> None:
+def _bark_notify(log, date: str, blog_ok: bool = True) -> None:
     key = os.environ.get("BARK_DEVICE_KEY", "").strip()
     if not key:
         return
     server = os.environ.get("BARK_SERVER", "https://api.day.app").strip().rstrip("/")
+    body = (f"{date} 博客与微信公众号均已发布。" if blog_ok
+            else f"{date} 微信公众号草稿已发布；博客待补发（可手动跑 scripts/publish_review.py --recent 3）。")
     try:
         _api(server, "/push", {
             "device_key": key,
-            "title": "每日复盘发布成功",
-            "body": f"{date} 博客与微信公众号均已发布。",
+            "title": "每日复盘发布成功" if blog_ok else "每日复盘：公众号已发，博客待补",
+            "body": body,
             "url": f"https://ten2net.github.io/post/{date}-每日复盘/",
         }, timeout=15, direct=True)
     except (urllib.error.URLError, OSError, ValueError) as exc:
@@ -141,13 +143,23 @@ def _publish(log, date: str) -> int:
     env.pop("no_proxy", None)
     env.pop("NO_PROXY", None)
     log("发布博客…")
-    proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "publish_review.py"), "--recent", "3"],
-                          cwd=str(ROOT), capture_output=True, text=True, env=env)
-    for line in (proc.stdout or "").strip().splitlines()[-6:]:
-        log("  " + line)
-    if proc.returncode != 0:
-        log(f"发布失败（{proc.returncode}）：{(proc.stderr or '').strip()[:300]}")
-        return proc.returncode
+    blog_ok = False
+    try:
+        proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "publish_review.py"), "--recent", "3"],
+                              cwd=str(ROOT), capture_output=True, text=True, env=env,
+                              timeout=int(os.environ.get("ASTOCK_BLOG_PUBLISH_TIMEOUT", "900")))
+    except subprocess.TimeoutExpired:
+        # git 通道停滞时不能让整条链（公众号草稿 + Bark）一起挂死；
+        # 博客可事后补发，但公众号草稿当天必须落库。
+        log("发布博客超时，继续写公众号草稿（博客可稍后补：scripts/publish_review.py --recent 3）")
+        proc = None
+    else:
+        for line in (proc.stdout or "").strip().splitlines()[-6:]:
+            log("  " + line)
+        if proc.returncode != 0:
+            log(f"发布失败（{proc.returncode}）：{(proc.stderr or '').strip()[:300]}")
+            return proc.returncode
+        blog_ok = True
     log("写入微信公众号…")
     try:
         from review_agent import wechat_publish as wp
@@ -157,9 +169,9 @@ def _publish(log, date: str) -> int:
         log("  模式：" + ("自动群发" if auto else "草稿箱（后台人工点群发）"))
         wp.publish_review(data_path("reviews"), date, draft_only=not auto, log=log)
     except Exception as exc:  # noqa: BLE001  微信失败不翻盘已完成的博客发布
-        log(f"微信失败（博客已发布，可稍后补：scripts/wechat_daily.py --date {date}）：{exc}")
+        log(f"微信失败（博客状态：{'已发布' if blog_ok else '未发布'}，可稍后补：scripts/wechat_daily.py --date {date}）：{exc}")
     else:
-        _bark_notify(log, date)
+        _bark_notify(log, date, blog_ok=blog_ok)
     return 0
 
 

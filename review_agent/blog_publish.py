@@ -1830,18 +1830,33 @@ def _run(cmd: list[str], cwd: Path | str | None = None, timeout: float | None = 
                     if k.lower() not in ("http_proxy", "https_proxy", "all_proxy")}
     env_candidates = [no_proxy_env, dict(os.environ)] if no_proxy_env != os.environ \
         else [dict(os.environ)]
+    # SSH 不受 GIT_HTTP_LOW_SPEED_* 约束：ssh.github.com:443 通道建立后若停止传数据，
+    # 进程会无限挂在 index-pack。给所有 git 网络操作一个硬超时，并让 SSH 自己探活。
+    if timeout is None and is_git_net:
+        timeout = float(os.environ.get("ASTOCK_GIT_NET_TIMEOUT", "180"))
     tries = 5 if is_git_net else 1
     proc = None
+    last_error: Exception | None = None
     for i in range(tries):
         env = dict(env_candidates[i % len(env_candidates)])
         if is_git:
             env.setdefault("GIT_TERMINAL_PROMPT", "0")
             env.setdefault("GIT_HTTP_LOW_SPEED_LIMIT", "1000")
             env.setdefault("GIT_HTTP_LOW_SPEED_TIME", "20")
-        proc = subprocess.run(cmd, cwd=str(cwd) if cwd else None, capture_output=True,
-                              text=True, timeout=timeout, env=env)
+            ssh_cmd = env.get("GIT_SSH_COMMAND", "")
+            if ssh_cmd and "ServerAliveInterval" not in ssh_cmd:
+                env["GIT_SSH_COMMAND"] = ssh_cmd + " -o ServerAliveInterval=10 -o ServerAliveCountMax=3"
+        try:
+            proc = subprocess.run(cmd, cwd=str(cwd) if cwd else None, capture_output=True,
+                                  text=True, timeout=timeout, env=env)
+            last_error = None
+        except subprocess.TimeoutExpired as exc:
+            last_error = exc
+            continue
         if proc.returncode == 0:
             return proc.stdout
+    if last_error is not None:
+        raise PublishError(f"{cmd[0]} 执行超时（{timeout:g}s）：{' '.join(cmd[:3])}")
     assert proc is not None
     tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-5:]
     raise PublishError(f"{cmd[0]} 执行失败：{' '.join(tail)}")
