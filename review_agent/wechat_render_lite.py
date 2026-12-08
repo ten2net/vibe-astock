@@ -4,7 +4,7 @@
 - 总：一句话结论 + 4 张大数字卡，扫一眼就知道今天什么状态；
 - 分：温度计（纯数据条形图）→ 题材热力 → 连板梯队 → 明日验证，全部表格/卡片；
 - 删掉分析师长段正文，篇幅压到原来的 1/5 左右；
-- 免责、阅读原文导流、标签闸门所需核心词全部保留。
+- 免责与标签闸门所需核心词全部保留，不设置站外跳转。
 
 所有数字来自 wechat_render 同源的复盘产物，不做新判断。
 """
@@ -17,10 +17,9 @@ from .wechat_render import (
     S_H, S_MUTED, S_GAP, S_RULE, S_TABLE, S_TH, S_TD, S_TD_B,
     S_CHART_CARD, S_CHART_T, S_CHART_N,
     S_BAR_ROW, S_BAR_LB, S_BAR_TR, S_BAR_FL,
-    S_CTA, S_CTA_TITLE, S_CTA_P, S_CTA_URL,
     S_TAGS, S_ASK,
     _esc, _p, _rule, _colored,
-    _liaban_lines, _seaway_chart, _cta, _interaction_and_tags,
+    _liaban_lines, _seaway_chart, _interaction_and_tags,
     seo_title, cn_date,
 )
 from .blog_publish import (
@@ -354,11 +353,10 @@ def article_html_lite(payload: dict, date: str, blog_url: str) -> str:
     out.append(_risk_budget(payload))
     out.append(_verify_table(payload))
 
-    # 尾：互动与稳定领域标签 → 免责 + 阅读原文
+    # 尾：互动与稳定领域标签 → 免责，不设置站外跳转
     out.append(_rule())
     out.append(_interaction_and_tags(payload))
     for s in _split_sentences(DISCLAIMER):
         out.append(f'<p style="{S_MUTED}">{RISK_TAG_HTML if _is_risk_sentence(s) else ""}{_esc(s)}</p>')
-    out.append(_cta(blog_url))
     out.append(_p("本页所有数字由揽宝投研计算，文章由它生成后自动发布。", S_GAP))
     return highlight_html("\n".join(out), collect_names(payload))

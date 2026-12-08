@@ -22,6 +22,8 @@ def test_first_screen_answers_search_intent_with_real_metrics():
     assert "1757" in html and "3366" in html
     assert "整体晋级率" in html
     assert "公开数据" in html and "模型输出可能出错" in html
+    assert "阅读原文" not in html and "完整图表版复盘" not in html
+    assert "https://" not in html and "http://" not in html
 
 
 def test_mobile_layout_has_no_wide_tables_and_deduplicates_stocks():

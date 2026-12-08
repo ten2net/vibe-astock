@@ -431,7 +431,7 @@ def publish_review(reviews_dir: Path | str, date: str, *, draft_only: bool = Tru
     # 摘要也带核心词（日期+档位+关键读数），利于搜一搜与分享卡片
     digest = _digest_focus(payload, date)
     draft_id = add_draft(token, title=title, content=content, digest=digest[:120],
-                         source_url=blog_post_url(date), thumb_media_id=thumb)
+                         source_url="", thumb_media_id=thumb)
     log(f"{date}：已写入草稿箱 {draft_id}")
     result = {"date": date, "draft_id": draft_id, "publish_id": ""}
     if not draft_only:

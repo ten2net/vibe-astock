@@ -307,9 +307,12 @@ class TestGuard:
     def test_publish_review_happy_path(self, tmp_path, monkeypatch):
         reviews = lib(tmp_path, (DATE, payload()))
         calls = []
+        drafts = []
 
         def fake_post(path, p, t, timeout=20.0):
             calls.append(path)
+            if path.endswith("/draft/add"):
+                drafts.append(p)
             if path.endswith("/get"):
                 return {"publish_status": 0}
             if path.endswith("/submit"):
@@ -322,6 +325,9 @@ class TestGuard:
         monkeypatch.setattr(wp.time, "sleep", lambda s: None)
         monkeypatch.setattr(wp.time, "time", iter([0, 0]).__next__)
         result = wp.publish_review(reviews, DATE, draft_only=False)
+        article = drafts[0]["articles"][0]
+        assert article["content_source_url"] == ""
+        assert "阅读原文" not in article["content"]
         assert calls[0] == "/cgi-bin/draft/add"
         assert calls[1] == "/cgi-bin/freepublish/submit"
         assert calls[2] == "/cgi-bin/freepublish/get"
