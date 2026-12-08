@@ -73,7 +73,7 @@ def _topline(payload: dict, date: str) -> str:
     # 三句人话：涨得多不多 / 接力强不强 / 结论一句话
     bits = [f"涨 {up} 跌 {down}，上涨占比 {ratio}"]
     if promo.get("rate") is not None:
-        bits.append(f"晋级率 {_pct(promo.get('rate'))}")
+        bits.append(f"整体晋级率 {_pct(promo.get('rate'))}")
     bits.append(f"档位「{phase}」：先看数据，不猜方向")
     short = "；".join(bits)
     money = em.get("money_effect") or {}
@@ -104,7 +104,7 @@ def _four_cards(payload: dict) -> str:
     return (
         _big_card("情绪档位", phase, "分析框架，非客观事实")
         + _big_card("上涨占比", ratio, f'涨 {up} / 跌 {down}')
-        + _big_card("晋级率", _pct(promo.get("rate")), promo_s)
+        + _big_card("整体晋级率", _pct(promo.get("rate")), promo_s)
         + _big_card("昨日涨停今日", _num(money.get("avg"), 2, "%"), money_s,
                     _colored(_esc(_num(money.get("avg"), 2, "%")), money.get("avg")))
     )
@@ -145,21 +145,17 @@ def _ladder_table(payload: dict) -> str:
 
 
 def _verify_table(payload: dict) -> str:
-    """明日验证：保留前日基准与反证理由，让清单能独立收藏、逐日核对。"""
-    from duanxian.verification import METRICS
+    """明日验证：以复盘当日读数为基准，保留反证理由供次日核对。"""
+    from duanxian.verification import METRICS, describe_items
 
     items = (payload.get("focus") or {}).get("verification_items") or []
     valid = [it for it in items if isinstance(it, dict) and it.get("metric")]
     if not valid:
         return ""
-    name_map = {m.key: m.label for m in METRICS}
     em = payload.get("emotion_metrics") or {}
-    promotion = em.get("promotion") or {}
-    changes = ((payload.get("market_facts") or {}).get("day_diff") or {}).get("changes") or []
-    by_key = {str(c.get("key")): c for c in changes if isinstance(c, dict)}
-    baseline_keys = {"limit_up_count": "limit_up", "broken_rate": "broken_rate",
-                     "money_effect_median": "money_effect", "highest_board": "highest_board",
-                     "deep_loss_count": "deep_loss"}
+    mf = payload.get("market_facts") or {}
+    valid = describe_items(valid, em, mf)
+    name_map = {m.key: m.label for m in METRICS}
     cards = []
     for it in valid:
         metric = str(it.get("metric"))
@@ -167,14 +163,16 @@ def _verify_table(payload: dict) -> str:
         direction = str(it.get("direction") or "").strip()
         reason = str(it.get("reason") or "").strip()
         baseline = ""
-        if metric == "limit_up_count":
-            prev = promotion.get("prev_limit_up_count")
-            if prev is not None:
-                baseline = f"前日 {_float(prev)} 家"
-        else:
-            prev_text = (by_key.get(baseline_keys.get(metric, "")) or {}).get("prev_text")
-            if prev_text:
-                baseline = f"前日 {prev_text}"
+        base = it.get("base_value")
+        if isinstance(base, (int, float)) and not isinstance(base, bool):
+            unit = str(it.get("unit") or "")
+            if unit == "%":
+                value = _sign(base, 2, "%")
+            elif metric == "broken_rate" or metric.startswith("promotion_") or metric == "theme_concentration":
+                value = _pct(base)
+            else:
+                value = _float(base) + (f" {unit}" if unit else "")
+            baseline = f"今日 {value}"
         cards.append(f'<section style="{S_DIR}"><p style="{S_DIR_H}">{_esc(label)} · '
                      f'观察是否{_esc(direction)}</p>'
                      + (f'<p style="{S_DIR_L}">基准：{_esc(baseline)}</p>' if baseline else "")

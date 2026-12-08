@@ -20,6 +20,7 @@ def test_first_screen_answers_search_intent_with_real_metrics():
     assert "9月23日A股复盘" in html
     assert "30秒看懂今天" in html
     assert "1757" in html and "3366" in html
+    assert "整体晋级率" in html
     assert "公开数据" in html and "模型输出可能出错" in html
 
 
@@ -49,12 +50,24 @@ def test_mobile_layout_has_no_wide_tables_and_deduplicates_stocks():
 
 def test_verification_keeps_baseline_reason_and_reader_interaction():
     p = payload()
+    p["emotion_metrics"]["promotion"].update({
+        "limit_up_count": 88, "tiers": {"1进2": {"rate": 0.164}},
+    })
+    p["emotion_metrics"]["money_effect"]["median"] = 1.12
+    p["market_facts"]["seal_quality"] = {"available": True, "broken_rate": 0.235}
     p["focus"]["verification_items"] = [
-        {"metric": "limit_up_count", "direction": "下降", "reason": "若不再下降，需重估弱势判断。"}
+        {"metric": "limit_up_count", "direction": "下降", "reason": "若不再下降，需重估弱势判断。"},
+        {"metric": "promotion_1to2", "direction": "上升", "reason": "晋级改善才支持修复。"},
+        {"metric": "money_effect_median", "direction": "上升", "reason": "体验改善才支持修复。"},
+        {"metric": "broken_rate", "direction": "下降", "reason": "分歧下降才支持修复。"},
     ]
     html = wrl.article_html_lite(p, DATE, "")
 
-    assert "前日 63" in html
+    assert "基准：今日 88 家" in html
+    assert "基准：今日 16.4%" in html
+    assert "基准：今日 +1.12%" in html
+    assert "基准：今日 23.5%" in html
+    assert "前日 63" not in html and "前日 88" not in html
     assert "若不再下降，需重估弱势判断。" in html
     assert "评论区聊聊你的判断依据" in html
     assert "#A股复盘" in html and "#涨停复盘" in html
