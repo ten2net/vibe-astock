@@ -139,9 +139,13 @@ def _publish(log, date: str) -> int:
     """
     import subprocess
     env = dict(os.environ)
-    # 发布只是读写本地文件 + git，不该被数据源的 no_proxy 口径连带影响
+    # 发布只是读写本地文件 + git，不该被数据源的 no_proxy 口径连带影响；
+    # GitHub 大对象走通用代理会挂死（实测直连 6s、代理 180s+ 超时），显式直连。
     env.pop("no_proxy", None)
     env.pop("NO_PROXY", None)
+    for _k in ("http_proxy", "https_proxy", "all_proxy",
+               "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        env.pop(_k, None)
     log("发布博客…")
     blog_ok = False
     try:

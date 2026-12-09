@@ -1852,6 +1852,10 @@ def _run(cmd: list[str], cwd: Path | str | None = None, timeout: float | None = 
             last_error = None
         except subprocess.TimeoutExpired as exc:
             last_error = exc
+            # clone 超时会留下半成品目录，不清掉的话后续重试只会报
+            # "destination path already exists"，掩盖真正的超时原因。
+            if is_git and cmd[1] == "clone" and len(cmd) >= 4:
+                shutil.rmtree(cmd[-1], ignore_errors=True)
             continue
         if proc.returncode == 0:
             return proc.stdout
@@ -2099,6 +2103,9 @@ def publish(
                 _run(["git", "clone", "--depth", "1", "--branch", branch, url, str(tmp)])
         elif auth_mode() == "gh":
             if reuse:
+                # 持久化工作目录可能残留旧的 SSH remote；gh 走 HTTPS，复用前先纠正，
+                # 否则 fetch 会用错密钥报 Permission denied（与 token/SSH 分支一致）。
+                _run(["git", "remote", "set-url", "origin", f"https://github.com/{repo}.git"], cwd=tmp)
                 _run(["git", "fetch", "--depth", "1", "origin", branch], cwd=tmp)
                 _run(["git", "reset", "--hard", "FETCH_HEAD"], cwd=tmp)
             else:

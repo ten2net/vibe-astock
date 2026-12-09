@@ -742,3 +742,28 @@ def test_git_network_ops_have_bounded_timeout(monkeypatch):
     assert len(calls) == 3
     for _cmd, kwargs in calls:
         assert kwargs.get("timeout") is not None, "git 网络操作必须设置超时"
+
+
+def test_clone_retry_cleans_partial_target(monkeypatch, tmp_path):
+    """clone 超时会留下半成品目录，重试前必须清理，否则后续重试误报「目录已存在」。"""
+    target = tmp_path / "pages"
+    target.mkdir()
+    (target / "shallow.lock").write_text("partial")
+
+    calls = []
+    clone_attempts = []
+    target_exists_at_attempt = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[1] == "clone":
+            clone_attempts.append(cmd)
+            target_exists_at_attempt.append(target.exists())
+            if len(clone_attempts) == 1:
+                raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(bp.subprocess, "run", fake_run)
+    bp._run(["git", "clone", "--depth", "1", "x", str(target)])
+    assert len(clone_attempts) == 2, "第一次超时后应重试 clone"
+    assert target_exists_at_attempt == [True, False], "超时后应清理半成品目录再重试"
